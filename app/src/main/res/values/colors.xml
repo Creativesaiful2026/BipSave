@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bipsave_primary">#FF0F3D3A</color>
+    <color name="bipsave_secondary">#FFF4B13B</color>
+    <color name="bipsave_accent">#FFE0745E</color>
+    <color name="bipsave_background_light">#FFF2E6D6</color>
+    <color name="bipsave_background_dark">#FF0E1514</color>
+    <color name="bipsave_icon_bg">#FF0F3D3A</color>
+</resources>

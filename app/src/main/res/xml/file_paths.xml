@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scoped strictly to BipSave's own downloads directories. Never use root-path ".". -->
+<paths>
+    <external-files-path
+        name="bipsave_downloads"
+        path="Download/" />
+    <files-path
+        name="bipsave_internal_downloads"
+        path="downloads/" />
+</paths>

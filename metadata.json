@@ -1,0 +1,6 @@
+{
+  "name": "BipSave",
+  "description": "Save what matters, privately. Personal sideload-only clean-room Android app (Track B, Phase 0 scaffold).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
