@@ -1,0 +1,90 @@
+name: Build BipSave Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Run unit & Robolectric tests before building APK"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build Universal Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run unit & Robolectric tests
+        if: ${{ inputs.run_tests != false }}
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Build universal debug APK
+        id: build_apk
+        run: |
+          ./gradlew :app:copyDebugApkToRoot --console=plain
+          VER=$(grep -m1 'versionName = "' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          APK="BipSave-v${VER}-personal-debug.apk"
+          test -f "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK" | tee apk-sha256.txt
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=BipSave-v${VER}-personal-debug-apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build_apk.outputs.artifact_name }}
+          path: |
+            ${{ steps.build_apk.outputs.apk_path }}
+            apk-sha256.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f debug.keystore
