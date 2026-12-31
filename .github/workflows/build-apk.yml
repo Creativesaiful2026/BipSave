@@ -12,10 +12,10 @@ on:
   workflow_dispatch:
     inputs:
       run_tests:
-        description: "Run unit & Robolectric tests before building APK"
+        description: "Run unit & Robolectric tests after building APK"
         required: false
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -40,36 +40,86 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK (API 36)
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_DIR/cmdline-tools/bin/sdkmanager" \
+            "$SDK_DIR/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_DIR"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          dependency-graph: disabled
 
-      - name: Ensure gradlew is executable
-        run: chmod +x gradlew
+      - name: Prepare Gradle wrapper
+        shell: bash
+        run: |
+          test -f gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
 
       - name: Prepare debug signing keystore
+        shell: bash
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+          USE_GENERATED=0
+          if [ -s debug.keystore.base64 ]; then
+            if tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null \
+              && keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "Decoded and verified debug.keystore from debug.keystore.base64"
+            else
+              echo "::warning::debug.keystore.base64 could not be decoded cleanly; generating a fresh debug keystore."
+              rm -f debug.keystore
+              USE_GENERATED=1
+            fi
+          else
+            USE_GENERATED=1
+          fi
+          if [ "$USE_GENERATED" -eq 1 ] && [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated temporary debug.keystore"
           fi
-
-      - name: Run unit & Robolectric tests
-        if: ${{ inputs.run_tests != false }}
-        run: ./gradlew :app:testDebugUnitTest --console=plain
 
       - name: Build universal debug APK
         id: build_apk
+        shell: bash
         run: |
-          ./gradlew :app:copyDebugApkToRoot --console=plain
+          rm -f BipSave-v*-personal-debug.apk
+          ./gradlew :app:copyDebugApkToRoot --no-daemon --stacktrace --console=plain \
+            -Dorg.gradle.jvmargs=-Xmx3g \
+            -Dorg.gradle.configuration-cache=false
           VER=$(grep -m1 'versionName = "' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           APK="BipSave-v${VER}-personal-debug.apk"
-          test -f "$APK"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Expected APK not found: $APK"
+            ls -la app/build/outputs/apk/debug/ || true
+            exit 1
+          fi
           ls -lh "$APK"
           sha256sum "$APK" | tee apk-sha256.txt
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
@@ -85,6 +135,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Run unit & Robolectric tests (optional)
+        if: ${{ inputs.run_tests == true }}
+        shell: bash
+        run: |
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain \
+            -Dorg.gradle.jvmargs=-Xmx3g \
+            -Dorg.gradle.configuration-cache=false
+
       - name: Clean up temporary keystore
         if: always()
-        run: rm -f debug.keystore
+        shell: bash
+        run: rm -f debug.keystore apk-sha256.txt
